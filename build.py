@@ -77,7 +77,7 @@ def old_state(old, meta):
             if P is None:
                 return None, None
             full = {(x[0], x[1], x[2]) for x in old.get("shifts") or [] if x[2] != "_support"}
-            full |= {(x[0], x[1], x[2]) for x in P.get("shifts") or []}
+            full |= {(x[0], x[1], x[2]) for x in P.get("shifts") or [] if len(x) < 4}  # 仮は比べない
             return full, P.get("log")
     return None, None
 
@@ -86,7 +86,7 @@ def changelog(old_full, old_log, shifts, docs, today, now_jst):
     """前回と今回を比べて「追加・交代・取消」をログに足す（今日以降の勤務だけ）。"""
     log = list(old_log or [])
     if old_full is not None:
-        new_full = {(s["date"], s["slot"], s["doctorId"]) for s in shifts}
+        new_full = {(s["date"], s["slot"], s["doctorId"]) for s in shifts if not s.get("tentative")}
         t = today.isoformat()
         gone = sorted(x for x in old_full - new_full if x[0] >= t)
         came = sorted(x for x in new_full - old_full if x[0] >= t)
@@ -115,7 +115,8 @@ def build(db, old=None, seed=None):
     shifts.sort(key=lambda s: (s["date"], SLOT_ORDER[s["slot"]]))
     hidden = lambda d: bool(d.get("publicHidden"))
 
-    pub = [s for s in shifts if not s.get("hidden") and not hidden(docs[s["doctorId"]])]
+    tent = lambda s: bool(s.get("tentative"))  # 仮押さえ：院長・副院長・スタッフにだけ「仮」で見せる
+    pub = [s for s in shifts if not s.get("hidden") and not hidden(docs[s["doctorId"]]) and not tent(s)]
     used = {s["doctorId"] for s in pub}
     ordered = sorted(docs.values(), key=lambda d: (d.get("order", 0), d.get("name", "")))
     doctors = [{"id": d["id"], "name": d["name"], "color": d.get("color") or "#2F6F62"}
@@ -150,8 +151,8 @@ def build(db, old=None, seed=None):
     if old_log is None and seed is not None:
         old_log = seed
     log = changelog(old_full, old_log, shifts, docs, jst, now_jst)
-    staff_shifts = [[s["date"], s["slot"], s["doctorId"]] for s in shifts
-                    if hidden(docs[s["doctorId"]]) or s.get("hidden")]
+    staff_shifts = [[s["date"], s["slot"], s["doctorId"]] + (["仮"] if tent(s) else []) for s in shifts
+                    if hidden(docs[s["doctorId"]]) or s.get("hidden") or tent(s)]
     for key, label in (("director", "院長"), ("vice", "副院長"), ("staff", "スタッフ")):
         code = str(meta.get(key) or "").strip().upper()
         if code:
@@ -163,7 +164,7 @@ def build(db, old=None, seed=None):
 
     return {"app": "doctor-shift-public", "doctors": doctors,
             "shifts": sorted([[s["date"], s["slot"], s["doctorId"]] + ([timespan(s)] if s.get("startTime") else []) for s in pub] +
-                             [[s["date"], s["slot"], "_support"] for s in shifts if s not in pub],  # 応援医・非公開は名前なし
+                             [[s["date"], s["slot"], "_support"] for s in shifts if s not in pub and not tent(s)],  # 応援医・非公開は名前なし
                              key=lambda x: (x[0], SLOT_ORDER[x[1]])),
             "absences": absences, "closed": closed, "secret": secret}
 
