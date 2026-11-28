@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow,noarchive">
-<meta name="build" content="b12">
+<meta name="build" content="b13">
 <meta name="format-detection" content="telephone=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="針中野勤務表">
@@ -262,6 +262,7 @@ function renderVac(){
   <div class="vac-hd"><div><div class="tt">${st.m+1}月 非常勤の空き枠${cnt?`（${cnt}枠）`:""}</div><div class="sub">月火木金の夕診・土曜の午前と夕診／今日以降</div></div><div class="vac-lg"><span><i class="am"></i>午前</span><span><i class="pm"></i>夕診</span></div></div>
   <div class="grid" id="grid">${h}</div>${cnt?"":`<div class="empty">この月の空き枠はありません</div>`}`;
 }
+const vacBtn=()=>`<div class="vac-bar"><button class="today-btn" data-a="vac" style="height:34px">${st.role==="staff"&&!st.preview?"空き枠カレンダーを見る":"空き枠を見る"}</button></div>`;
 function renderCal(){
   const first=new Date(st.y,st.m,1), off=first.getDay(), days=new Date(st.y,st.m+1,0).getDate(), tk=toKey(new Date());
   let h=WD.map((w,i)=>`<div class="wd ${i===0?"sun":i===6?"sat":""}">${w}</div>`).join("");
@@ -278,7 +279,7 @@ function renderCal(){
     else if(hol) inner=`<div class="hol">${esc(hol)}</div>`;
     h+=`<button class="cell${open?"":" closed"}${k===tk?" today":""}${k<tk?" past":""}${mine?" mine":""}${st.sheet===k?" sel":""}" data-a="day" data-k="${k}" aria-label="${st.m+1}月${n}日"><span class="dn ${dc}">${n}</span>${inner}</button>`;
   }
-  const vbtn=st.role==="staff"&&st.showShort&&!st.preview&&!st.only?`<div class="vac-bar"><button class="today-btn" data-a="vac" style="height:34px">空き枠カレンダーを見る</button></div>`:"";
+  const vbtn=vacBtn();
   return vbtn+`<div class="legend"><span><span class="sd director"></span>院長</span><span><span class="sd vice"></span>副院長</span><span class="lg-rows">マスの中は上から<b>午前</b>・<b>処置</b>・<b>夕診</b></span></div><div class="grid" id="grid">${h}</div>`;
 }
 // 院長・副院長用：非常勤が入っていない枠（月火木金の夕診・土曜の午前と夕診）。今日以降のみ
@@ -307,7 +308,7 @@ function renderList(){
     const list=byDate[k]||[]; if(st.only&&!list.some(x=>x.id===st.only)) continue;
     h+=`<button class="day${k===tk?" today":""}${k<tk?" past":""}" data-a="day" data-k="${k}"><div><div class="n">${n}</div><div class="w ${d.getDay()===6?"sat":""}">${WD[d.getDay()]}曜</div></div><div class="rows">${rowsFor(d,k).map(r=>`<div class="row"><span class="k">${r.label.replace("処置・手術","処置")}</span>${r.ids?(r.ids.length?r.ids.map(id=>nm(id,"",1)).join(""):`<span class="none">—</span>`):""}<span class="dots">${dots(r.who)}</span></div>`).join("")}</div></button>`;
   }
-  return shortCard()+(h||`<div class="empty">${st.only?"この月の勤務はありません":"この月の勤務はまだ登録されていません"}</div>`);
+  return vacBtn()+shortCard()+(h||`<div class="empty">${st.only?"この月の勤務はありません":"この月の勤務はまだ登録されていません"}</div>`);
 }
 /* 新しく決まった勤務・変更のログ（院長・副院長・スタッフだけ）。前回見た時より新しいものに NEW */
 const SLOTN={AM:"午前",PM:"夕診",TUE_EVE:"夜"};
@@ -409,7 +410,7 @@ document.addEventListener("click",e=>{
   else if(a==="close"){ st.sheet=null; render(); }
   else if(a==="sprev") moveDay(-1); else if(a==="snext") moveDay(1);
   else if(a==="settings"){ st.settings=true; st.codeMsg=""; render(); }
-  else if(a==="vac"){ st.vac=!st.vac&&st.role==="staff"&&st.showShort; if(st.vac){ st.preview=false; if(STAFF_BY) byDate=STAFF_BY; st.only=""; } st.sheet=null; render(); window.scrollTo(0,0); }
+  else if(a==="vac"){ st.vac=!st.vac; if(st.vac){ if(st.role==="staff"){ st.preview=false; if(STAFF_BY) byDate=STAFF_BY; } st.only=""; } st.sheet=null; render(); window.scrollTo(0,0); }
   else if(a==="logall"){ st.logAll=!st.logAll; render(); }
   else if(a==="logday"){ const d=fromKey(el.dataset.k); st.y=d.getFullYear(); st.m=d.getMonth(); st.sheet=el.dataset.k; render(); }
   else if(a==="sclose"){ st.settings=false; render(); }
