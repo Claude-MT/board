@@ -200,13 +200,14 @@ def _pay_line(s, doc):
     base = w["wageTuesEve"] if slot == "TUE_EVE" else (w["wageSatAM"] if sat else w["wageWeekdayAM"]) if slot == "AM" else (w["wageSatPM"] if sat else w["wageWeekdayPM"])
     b = s.get("bonus") if s.get("bonus") in BONUS_YEN else ""
     by = (_num(s.get("bonusYen")) or BONUS_YEN[b]) if b else 0
-    wage = base + by if base else 0
+    once = by if b == "toujitsu" else 0  # 当日緊急は1回いくら（時給・超過には足さない）。急募は時給に上乗せ
+    wage = base + (by - once) if base else 0
     h = _num(s.get("hours")) if _num(s.get("hours")) > 0 else (3 if slot == "AM" else 1.5 if slot == "TUE_EVE" else 2 if sat else 3)
     flat = _num(s.get("flatFee")) if _num(s.get("flatFee")) > 0 else 0
     ot = 0 if flat else _num(s.get("overtimeHours"))
-    reg = flat or h * wage
+    reg = flat or h * wage + once
     return {"d": s["date"], "s": slot, "h": h, "w": wage, "reg": round(reg), "ot": ot, "otp": round(ot * wage), "flat": bool(flat),
-            "out": s.get("outTime") or "", "bonus": {"kyubo": "急募", "toujitsu": "当日緊急"}.get(b, "")}
+            "out": s.get("outTime") or "", "bonus": ({"kyubo": "急募", "toujitsu": "当日緊急"}.get(b, "") + (f" +¥{int(once):,}" if once and not flat else ""))}
 
 
 def _pay_month_range(y, m):
