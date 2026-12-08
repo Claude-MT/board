@@ -3,7 +3,8 @@
 
 使い方: python3 build.py <DBの書き出しフォルダ> <HTML> [<HTML> ...]
 DBの書き出しフォルダには doctors/ shifts/ absences/ closures/ の JSON（1件1ファイル）を置く。
-時給・帰った時間・超過などは読み込まない（公開ページに入れない）。
+時給・帰った時間・超過などは勤務表（index.html）には入れない。
+社労士さん用の kyuyo.html には、給与集計だけを社労士さんのコード（meta/codes.sharoushi）で暗号化して入れる。
 応援医（publicHidden）の勤務は本人のアクセスコード（doctors.secretCode）で、
 院長・副院長・スタッフ用の全員分（＋変更ログ）は meta/codes の director・vice・staff のコードで、それぞれ暗号化して入れる。
 """
@@ -169,6 +170,104 @@ def build(db, old=None, seed=None):
             "absences": absences, "closed": closed, "secret": secret}
 
 
+# ===== 社労士さん用の給与ページ（kyuyo.html）=====
+# 院長アプリの「給与集計」と同じ計算。meta/codes の sharoushi のコードで暗号化して入れる。
+BONUS_YEN = {"kyubo": 2000, "toujitsu": 5000}
+
+
+def _num(v, fb=0):
+    try:
+        return float(v) if v not in (None, "") else fb
+    except (TypeError, ValueError):
+        return fb
+
+
+def _wages(doc, key):
+    wam = _num(doc.get("wageWeekdayAM"), _num(doc.get("wageAM")))
+    wpm = _num(doc.get("wageWeekdayPM"), _num(doc.get("wagePM")))
+    w = {"wageWeekdayAM": wam, "wageWeekdayPM": wpm, "wageSatAM": _num(doc.get("wageSatAM"), wam),
+         "wageSatPM": _num(doc.get("wageSatPM"), wpm), "wageTuesEve": _num(doc.get("wageTuesEve"), wpm)}
+    for h in sorted([h for h in (doc.get("wageHistory") or []) if re.match(r"^\d{4}-\d{2}-\d{2}$", str(h.get("from", "")))],
+                    key=lambda h: h["from"]):
+        if h["from"] <= key:
+            w = {k: _num(h.get(k)) for k in w}
+    return w
+
+
+def _pay_line(s, doc):
+    d = datetime.date.fromisoformat(s["date"]); sat = d.weekday() == 5; slot = s["slot"]
+    w = _wages(doc, s["date"])
+    base = w["wageTuesEve"] if slot == "TUE_EVE" else (w["wageSatAM"] if sat else w["wageWeekdayAM"]) if slot == "AM" else (w["wageSatPM"] if sat else w["wageWeekdayPM"])
+    b = s.get("bonus") if s.get("bonus") in BONUS_YEN else ""
+    by = (_num(s.get("bonusYen")) or BONUS_YEN[b]) if b else 0
+    wage = base + by if base else 0
+    h = _num(s.get("hours")) if _num(s.get("hours")) > 0 else (3 if slot == "AM" else 1.5 if slot == "TUE_EVE" else 2 if sat else 3)
+    flat = _num(s.get("flatFee")) if _num(s.get("flatFee")) > 0 else 0
+    ot = 0 if flat else _num(s.get("overtimeHours"))
+    reg = flat or h * wage
+    return {"d": s["date"], "s": slot, "h": h, "w": wage, "reg": round(reg), "ot": ot, "otp": round(ot * wage), "flat": bool(flat),
+            "out": s.get("outTime") or "", "bonus": {"kyubo": "急募", "toujitsu": "当日緊急"}.get(b, "")}
+
+
+def _pay_month_range(y, m):
+    py, pm = (y, m - 1) if m > 1 else (y - 1, 12)
+    return datetime.date(py, pm, 21).isoformat(), datetime.date(y, m, 20).isoformat()
+
+
+def build_pay(db):
+    docs = {d["id"]: d for d in load(db, "doctors")}
+    shifts = [s for s in load(db, "shifts") if s.get("doctorId") in docs and s.get("slot") in SLOT_ORDER and not s.get("tentative")]
+    if not shifts:
+        return {"months": []}
+    jst = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date()
+    first = min(s["date"] for s in shifts)
+    fy, fm, fd = map(int, first.split("-"))
+    y, m = (fy, fm + 1) if fd > 20 else (fy, fm)
+    if m > 12: y, m = y + 1, 1
+    cy, cm = (jst.year, jst.month + 1) if jst.day > 20 else (jst.year, jst.month)
+    if cm > 12: cy, cm = cy + 1, 1
+    months = []
+    while (y, m) <= (cy, cm):
+        st_, en = _pay_month_range(y, m)
+        rows = {}
+        for s in sorted(shifts, key=lambda s: (s["date"], SLOT_ORDER[s["slot"]])):
+            if st_ <= s["date"] <= en:
+                doc = docs[s["doctorId"]]
+                r = rows.setdefault(doc["id"], {"name": doc.get("name", ""), "o": doc.get("order", 0), "det": []})
+                r["det"].append(_pay_line(s, doc))
+        out = []
+        for r in sorted(rows.values(), key=lambda r: (r["o"], r["name"])):
+            det = r["det"]
+            out.append({"name": r["name"], "n": len(det), "h": sum(x["h"] for x in det), "reg": sum(x["reg"] for x in det),
+                        "ot": sum(x["ot"] for x in det), "otp": sum(x["otp"] for x in det), "det": det})
+        months.append({"ym": f"{y}-{m:02d}", "start": st_, "end": en, "rows": out})
+        y, m = (y, m + 1) if m < 12 else (y + 1, 1)
+    return {"kind": "pay", "months": months}
+
+
+def write_pay(db, path):
+    if not os.path.exists(path):
+        return
+    meta = {}
+    for mm in load(db, "meta"):
+        if mm.get("id") == "codes" or "director" in mm:
+            meta.update(mm)
+    code = str(meta.get("sharoushi") or "").strip().upper()
+    if not code:
+        print(f"SKIP {path}（社労士さんのコード未設定）"); return
+    pay = build_pay(db)
+    blob = encrypt(code, pay, "pay-sharoushi")
+    html = open(path, encoding="utf-8").read()
+    m = PDATA.search(html)
+    old = json.loads(m.group(2)) if m else {}
+    if old.get("secret") == [blob]:
+        print(f"NOCHANGE {path}"); return
+    data = {"app": "doctor-pay-sharoushi", "secret": [blob], "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    js = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    open(path, "w", encoding="utf-8").write(PDATA.sub(lambda mm: mm.group(1) + js + mm.group(3), html, count=1))
+    print(f"CHANGED {path} months={len(pay['months'])}")
+
+
 PDATA = re.compile(r'(<script type="application/json" id="pdata">)(.*?)(</script>)', re.S)
 
 
@@ -192,6 +291,7 @@ def main():
         js = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
         open(path, "w", encoding="utf-8").write(PDATA.sub(lambda m: m.group(1) + js + m.group(3), html, count=1))
         print(f"CHANGED {path} shifts={len(new['shifts'])} secret={len(new['secret'])}")
+    write_pay(db, os.path.join(os.path.dirname(os.path.abspath(files[0])), "kyuyo.html"))  # 社労士さん用（あれば）
 
 
 if __name__ == "__main__":
