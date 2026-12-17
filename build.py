@@ -154,11 +154,21 @@ def build(db, old=None, seed=None):
     log = changelog(old_full, old_log, shifts, docs, jst, now_jst)
     staff_shifts = [[s["date"], s["slot"], s["doctorId"]] + (["仮"] if tent(s) else []) for s in shifts
                     if hidden(docs[s["doctorId"]]) or s.get("hidden") or tent(s)]
+    # 初勤務：その先生のいちばん最初の勤務が今日以降なら「初」。院長とスタッフ（リーダー）の合言葉にだけ入れる
+    earliest = {}
+    for s in load(db, "shifts"):
+        if s.get("doctorId") in docs and s.get("slot") in SLOT_ORDER and s.get("date"):
+            k = (s["date"], SLOT_ORDER[s["slot"]])
+            if s["doctorId"] not in earliest or k < earliest[s["doctorId"]][0]:
+                earliest[s["doctorId"]] = (k, s["slot"])
+    first = sorted([k[0], slot, i] for i, (k, slot) in earliest.items() if k[0] >= jst.isoformat())
     for key, label in (("director", "院長"), ("vice", "副院長"), ("staff", "スタッフ")):
         code = str(meta.get(key) or "").strip().upper()
         if code:
             blob = {"kind": "staff", "label": label, "doctors": [pubd(d) for d in hid_docs], "shifts": staff_shifts,
                     "log": log, "short": key != "staff"}  # 不足一覧は院長・副院長だけ
+            if key != "vice" and first:
+                blob["first"] = first
             if key == "director":  # 院長だけ、時給・入力用の院長アプリへのボタンを出す（院長のログインが必要なページ）
                 blob["edit"] = EDIT_URL
             secret.append(encrypt(code, blob, "staff-" + key))
